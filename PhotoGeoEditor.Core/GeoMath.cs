@@ -1,8 +1,6 @@
-using System.Globalization;
-
 namespace PhotoGeoEditor.Core;
 
-/// <summary> функции для координат (проверка, нормализация, градусы/минуты/секунды).</summary>
+/// <summary>Вспомогательные функции для координат (проверка, нормализация, градусы/минуты/секунды).</summary>
 public static class GeoMath
 {
     public static bool IsValidLatitude(double value) => value is >= -90 and <= 90;
@@ -50,12 +48,4 @@ public static class GeoMath
 
     public static double FromDms(double degrees, double minutes, double seconds)
         => degrees + minutes / 60.0 + seconds / 3600.0;
-
-    /// <summary>Строка вида: 55 deg 45' 14.04" N (только ASCII, чтобы не ломать консоль).</summary>
-    public static string FormatDms(double value, bool isLatitude)
-    {
-        var (d, m, s) = ToDms(value);
-        var hemisphere = isLatitude ? (value >= 0 ? "N" : "S") : (value >= 0 ? "E" : "W");
-        return string.Create(CultureInfo.InvariantCulture, $"{d} deg {m}' {s:F2}\" {hemisphere}");
-    }
 }

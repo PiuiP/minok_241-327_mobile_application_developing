@@ -112,12 +112,10 @@ function main() {
       case 'init':
         showDirection = m.showDirection;
         document.body.classList.toggle('dark', !!m.dark);
-        if (m.tileUrl) setTiles(m.tileUrl);
         break;
       case 'theme': document.body.classList.toggle('dark', !!m.dark); break;
       case 'showDirection': showDirection = !!m.value; data.forEach((_, id) => refreshIcon(id)); break;
       case 'upsert': upsert(m.photo); break;
-      case 'remove': removeMarker(m.id); data.delete(m.id); if (selectedId === m.id) selectedId = null; break;
       case 'clear': markers.forEach(mk => map.removeLayer(mk)); markers.clear(); data.clear(); selectedId = null; break;
       case 'select': if (m.id) select(m.id, true); else select(null, false); break;
       case 'focus': { const mk = markers.get(m.id); if (mk) map.setView(mk.getLatLng(), Math.max(map.getZoom(), 16)); break; }

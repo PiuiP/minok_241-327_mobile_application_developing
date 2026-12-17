@@ -31,3 +31,8 @@ photos.csv
 .DS_Store
 Thumbs.db
 desktop.ini
+
+## Локальные бэкапы и логи VS
+Backup/
+UpgradeLog.htm
+UpgradeLog*.htm

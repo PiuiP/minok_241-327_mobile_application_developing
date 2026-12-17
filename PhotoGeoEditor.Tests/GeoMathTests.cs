@@ -42,12 +42,4 @@ public class GeoMathTests
         Assert.True(GeoMath.IsValidLongitude(-180));
         Assert.False(GeoMath.IsValidLongitude(180.5));
     }
-
-    [Fact]
-    public void Dms_is_formatted_with_hemisphere()
-    {
-        Assert.EndsWith("S", GeoMath.FormatDms(-33.865143, isLatitude: true));
-        Assert.EndsWith("W", GeoMath.FormatDms(-70.5, isLatitude: false));
-        Assert.EndsWith("E", GeoMath.FormatDms(37.62, isLatitude: false));
-    }
 }

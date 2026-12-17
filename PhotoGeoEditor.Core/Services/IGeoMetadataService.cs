@@ -5,9 +5,6 @@ public interface IGeoMetadataService
 {
     GeoData Read(string path);
 
-    /// <summary>
-    /// Записывает геоданные в EXIF. Результат сохраняется в targetPath
-    /// (может совпадать с sourcePath — тогда файл перезаписывается).
-    /// </summary>
-    void Write(string sourcePath, string targetPath, GeoData data);
+    /// <summary>Записывает геоданные в EXIF самого файла.</summary>
+    void Write(string path, GeoData data);
 }

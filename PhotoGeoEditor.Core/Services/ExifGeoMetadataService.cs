@@ -9,7 +9,7 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    // Все теги, относящиеся к GPS, которыми мы управляем. Перед записью сначала удаляем их, потом пишем нужные.
+    // Все GPS-теги, которыми мы управляем. Перед записью сначала удаляем их, потом пишем нужные.
     private static readonly ExifTag[] GpsTags =
     {
         ExifTag.GPSVersionID,
@@ -26,8 +26,7 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
     public GeoData Read(string path)
     {
         // Identify читает только заголовок и метаданные, пиксели не декодирует — это быстро.
-        var info = Image.Identify(path);
-        var exif = info.Metadata.ExifProfile;
+        var exif = Image.Identify(path).Metadata.ExifProfile;
         if (exif is null) return new GeoData();
 
         double? altitude = ReadRational(exif, ExifTag.GPSAltitude);
@@ -36,16 +35,10 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
 
         string? method = null;
         if (exif.TryGetValue(ExifTag.GPSProcessingMethod, out var pm))
-            method = NullIfEmpty(pm.Value.Text);
-
-        string? datum = null;
-        if (exif.TryGetValue(ExifTag.GPSMapDatum, out var md))
-            datum = NullIfEmpty(md.Value);
-
-        DateTime? taken = null;
-        if (exif.TryGetValue(ExifTag.DateTimeOriginal, out var dto) &&
-            DateTime.TryParseExact(dto.Value, "yyyy:MM:dd HH:mm:ss", Invariant, DateTimeStyles.None, out var parsed))
-            taken = parsed;
+        {
+            var text = pm.Value.Text.Trim('\0', ' ');
+            if (text.Length > 0) method = text;
+        }
 
         return new GeoData
         {
@@ -54,17 +47,16 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
             Altitude = altitude,
             Direction = ReadRational(exif, ExifTag.GPSImgDirection),
             GpsTimeUtc = ReadGpsTime(exif),
-            ProcessingMethod = method,
-            MapDatum = datum,
-            DateTaken = taken
+            ProcessingMethod = method
         };
     }
 
+    /// <summary>Координата в EXIF = три рациональных числа (градусы, минуты, секунды) + буква полушария.</summary>
     private static double? ReadCoordinate(ExifProfile exif, ExifTag<Rational[]> valueTag, ExifTag<string> refTag, string negativeRef)
     {
         if (!exif.TryGetValue(valueTag, out var value) || value.Value is not { Length: 3 } r) return null;
 
-        var result = r[0].ToDouble() + r[1].ToDouble() / 60.0 + r[2].ToDouble() / 3600.0;
+        var result = GeoMath.FromDms(r[0].ToDouble(), r[1].ToDouble(), r[2].ToDouble());
         if (!double.IsFinite(result)) return null;
 
         if (exif.TryGetValue(refTag, out var hemisphere) &&
@@ -95,20 +87,17 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
 
     // ---------------------------------------------------------------- запись
 
-    public void Write(string sourcePath, string targetPath, GeoData data)
+    public void Write(string path, GeoData data)
     {
-        var fullTarget = Path.GetFullPath(targetPath);
-        var directory = Path.GetDirectoryName(fullTarget)!;
-        Directory.CreateDirectory(directory);
-
-        // Пишем во временный файл рядом (с тем же расширением — по нему ImageSharp выбирает кодер),
-        // и только потом заменяем целевой. Если что-то упадёт, оригинал останется целым.
-        var temp = Path.Combine(directory,
-            Path.GetFileNameWithoutExtension(fullTarget) + ".pgeo-tmp" + Path.GetExtension(fullTarget));
+        // Пишем во временный файл рядом (с тем же расширением — по нему ImageSharp выбирает кодер)
+        // и только потом заменяем оригинал: если что-то упадёт, файл останется целым.
+        var fullPath = Path.GetFullPath(path);
+        var temp = Path.Combine(Path.GetDirectoryName(fullPath)!,
+            Path.GetFileNameWithoutExtension(fullPath) + ".pgeo-tmp" + Path.GetExtension(fullPath));
 
         try
         {
-            using (var image = Image.Load(sourcePath))
+            using (var image = Image.Load(fullPath))
             {
                 image.Metadata.ExifProfile ??= new ExifProfile();
                 var exif = image.Metadata.ExifProfile!;
@@ -120,7 +109,7 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
                     exif.SetValue(ExifTag.GPSVersionID, new byte[] { 2, 3, 0, 0 });
                     WriteCoordinate(exif, ExifTag.GPSLatitude, ExifTag.GPSLatitudeRef, data.Latitude!.Value, "N", "S");
                     WriteCoordinate(exif, ExifTag.GPSLongitude, ExifTag.GPSLongitudeRef, data.Longitude!.Value, "E", "W");
-                    exif.SetValue(ExifTag.GPSMapDatum, string.IsNullOrWhiteSpace(data.MapDatum) ? "WGS-84" : data.MapDatum);
+                    exif.SetValue(ExifTag.GPSMapDatum, "WGS-84");
 
                     if (data.Altitude is { } alt)
                     {
@@ -141,7 +130,7 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
                         {
                             new Rational((uint)t.Hour, 1),
                             new Rational((uint)t.Minute, 1),
-                            ToRational(t.Second + t.Millisecond / 1000.0, 1000)
+                            ToRational(t.Second, 1)
                         });
                     }
 
@@ -149,13 +138,10 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
                         exif.SetValue(ExifTag.GPSProcessingMethod, new EncodedString(data.ProcessingMethod));
                 }
 
-                if (data.DateTaken is { } taken)
-                    exif.SetValue(ExifTag.DateTimeOriginal, taken.ToString("yyyy:MM:dd HH:mm:ss", Invariant));
-
                 image.Save(temp);
             }
 
-            File.Move(temp, fullTarget, overwrite: true);
+            File.Move(temp, fullPath, overwrite: true);
         }
         finally
         {
@@ -178,10 +164,4 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
 
     private static Rational ToRational(double value, uint denominator)
         => new((uint)Math.Round(value * denominator), denominator);
-
-    private static string? NullIfEmpty(string? s)
-    {
-        var t = s?.Trim('\0', ' ');
-        return string.IsNullOrEmpty(t) ? null : t;
-    }
 }

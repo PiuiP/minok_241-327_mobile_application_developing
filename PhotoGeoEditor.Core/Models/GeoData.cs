@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PhotoGeoEditor.Core;
 
 /// <summary>Неизменяемый снимок геоданных одной фотографии (то, что лежит в EXIF).</summary>
@@ -21,11 +23,6 @@ public sealed record GeoData
     /// <summary>Способ определения геопозиции (GPSProcessingMethod): GPS, WLAN, MANUAL ...</summary>
     public string? ProcessingMethod { get; init; }
 
-    /// <summary>Система координат (GPSMapDatum), обычно WGS-84.</summary>
-    public string? MapDatum { get; init; }
-
-    /// <summary>Дата и время съёмки (DateTimeOriginal).</summary>
-    public DateTime? DateTaken { get; init; }
-
+    [JsonIgnore]
     public bool HasPosition => Latitude.HasValue && Longitude.HasValue;
 }

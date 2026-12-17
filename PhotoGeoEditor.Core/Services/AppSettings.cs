@@ -10,16 +10,7 @@ public sealed class AppSettings
 {
     public AppTheme Theme { get; set; } = AppTheme.Light;
 
-    public WriteMode WriteMode { get; set; } = WriteMode.SaveCopies;
-
     public bool ShowDirectionArrows { get; set; } = true;
-
-    public bool IncludeSubfolders { get; set; } = false;
-
-    public int ThumbnailSize { get; set; } = 56;
-
-    /// <summary>Шаблон URL тайлов карты (по умолчанию OpenStreetMap).</summary>
-    public string TileUrl { get; set; } = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
     public string? LastFolder { get; set; }
 }

@@ -38,11 +38,10 @@ public sealed class ExifAndStateTests : IDisposable
             Altitude = -12.5,
             Direction = 271.5,
             GpsTimeUtc = time,
-            ProcessingMethod = "MANUAL",
-            MapDatum = "WGS-84"
+            ProcessingMethod = "MANUAL"
         };
 
-        _service.Write(path, path, data);
+        _service.Write(path, data);
         var back = _service.Read(path);
 
         Assert.Equal(data.Latitude!.Value, back.Latitude!.Value, 5);
@@ -51,7 +50,6 @@ public sealed class ExifAndStateTests : IDisposable
         Assert.Equal(271.5, back.Direction!.Value, 1);
         Assert.Equal(time, back.GpsTimeUtc);
         Assert.Equal("MANUAL", back.ProcessingMethod);
-        Assert.Equal("WGS-84", back.MapDatum);
     }
 
     [Fact]
@@ -60,36 +58,13 @@ public sealed class ExifAndStateTests : IDisposable
         var path = SampleGenerator.Generate(_dir, 3, _service)[0];
         Assert.True(_service.Read(path).HasPosition);
 
-        _service.Write(path, path, new GeoData());
+        _service.Write(path, new GeoData());
 
         Assert.False(_service.Read(path).HasPosition);
     }
 
     [Fact]
-    public void Save_copies_mode_leaves_original_untouched()
-    {
-        SampleGenerator.Generate(_dir, 3, _service);
-        var library = new PhotoLibrary(_service);
-        foreach (var f in PhotoLibrary.EnumerateImages(_dir, recursive: false)) library.Add(library.ReadItem(f));
-
-        var photo = library.Photos[0];
-        var originalLat = photo.Original.Latitude!.Value;
-        photo.MoveTo(10.5, 20.25);
-        Assert.True(photo.IsModified);
-
-        var result = library.WriteChanges(WriteMode.SaveCopies);
-
-        Assert.Equal(1, result.Saved);
-        Assert.Empty(result.Errors);
-        Assert.Equal(originalLat, _service.Read(photo.FilePath).Latitude!.Value, 6);
-
-        var copy = Path.Combine(_dir, PhotoLibrary.OutputFolderName, photo.FileName);
-        Assert.True(File.Exists(copy));
-        Assert.Equal(10.5, _service.Read(copy).Latitude!.Value, 5);
-    }
-
-    [Fact]
-    public void Overwrite_mode_updates_file_and_clears_modified_flag()
+    public void Save_changes_writes_file_and_clears_modified_flag()
     {
         SampleGenerator.Generate(_dir, 3, _service);
         var library = new PhotoLibrary(_service);
@@ -97,8 +72,12 @@ public sealed class ExifAndStateTests : IDisposable
         library.Add(photo);
 
         photo.MoveTo(1.25, 2.5);
-        library.WriteChanges(WriteMode.Overwrite);
+        Assert.True(photo.IsModified);
 
+        var result = library.SaveChanges();
+
+        Assert.Equal(1, result.Saved);
+        Assert.Empty(result.Errors);
         Assert.False(photo.IsModified);
         Assert.Equal(1.25, _service.Read(photo.FilePath).Latitude!.Value, 5);
     }
@@ -123,13 +102,13 @@ public sealed class ExifAndStateTests : IDisposable
     {
         SampleGenerator.Generate(_dir, 3, _service);
         var library = new PhotoLibrary(_service);
-        foreach (var f in PhotoLibrary.EnumerateImages(_dir, recursive: false)) library.Add(library.ReadItem(f));
+        foreach (var f in PhotoLibrary.EnumerateImages(_dir)) library.Add(library.ReadItem(f));
         library.Photos[1].MoveTo(48.8566, 2.3522);
 
         var stateService = new ProjectStateService();
         var statePath = Path.Combine(_dir, "test.pgeo.json");
         var view = new MapView { Latitude = 48.85, Longitude = 2.35, Zoom = 12 };
-        stateService.Save(statePath, stateService.Capture(library, view, library.Photos[1].FilePath));
+        stateService.Save(statePath, stateService.Capture(library, view));
 
         var restored = new PhotoLibrary(_service);
         var loaded = stateService.Load(statePath);
@@ -141,20 +120,5 @@ public sealed class ExifAndStateTests : IDisposable
         Assert.Equal(48.8566, restored.Photos[1].Latitude!.Value, 6);
         Assert.True(restored.Photos[1].IsModified);   // правка есть в проекте, но не в файле
         Assert.False(restored.Photos[0].IsModified);
-    }
-
-    [Fact]
-    public void Exporters_write_files()
-    {
-        var paths = SampleGenerator.Generate(_dir, 3, _service);
-        var items = paths.Select(p => new PhotoItem(p, _service.Read(p))).ToList();
-
-        var geo = Path.Combine(_dir, "out.geojson");
-        var csv = Path.Combine(_dir, "out.csv");
-        Exporters.ByName("geojson")!.Export(items, geo);
-        Exporters.ByName("csv")!.Export(items, csv);
-
-        Assert.Contains("FeatureCollection", File.ReadAllText(geo));
-        Assert.Equal(1 + items.Count, File.ReadAllLines(csv).Length); // заголовок + строки
     }
 }

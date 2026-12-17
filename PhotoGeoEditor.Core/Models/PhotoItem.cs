@@ -2,7 +2,7 @@ namespace PhotoGeoEditor.Core;
 
 /// <summary>
 /// Одна фотография в программе: путь к файлу + изменяемые геоданные.
-/// Хранит исходные значения из EXIF (Original), чтобы знать, что изменено, и уметь откатывать правки.
+/// Original хранит значения, которые сейчас записаны в файле: по ним видно, что изменено, и можно откатить правки.
 /// </summary>
 public sealed class PhotoItem : ObservableObject
 {
@@ -12,7 +12,6 @@ public sealed class PhotoItem : ObservableObject
     private double? _direction;
     private DateTime? _gpsTimeUtc;
     private string? _processingMethod;
-    private string? _mapDatum;
 
     public PhotoItem(string filePath, GeoData original)
     {
@@ -29,8 +28,6 @@ public sealed class PhotoItem : ObservableObject
 
     /// <summary>Значения, которые сейчас записаны в файле.</summary>
     public GeoData Original { get; private set; }
-
-    public DateTime? DateTaken => Original.DateTaken;
 
     public double? Latitude
     {
@@ -68,12 +65,6 @@ public sealed class PhotoItem : ObservableObject
         set { if (SetField(ref _processingMethod, value)) NotifyDerived(); }
     }
 
-    public string? MapDatum
-    {
-        get => _mapDatum;
-        set { if (SetField(ref _mapDatum, value)) NotifyDerived(); }
-    }
-
     public bool HasPosition => _latitude.HasValue && _longitude.HasValue;
 
     /// <summary>Текущие значения отличаются от тех, что записаны в файле.</summary>
@@ -86,22 +77,10 @@ public sealed class PhotoItem : ObservableObject
         Longitude = Math.Round(GeoMath.NormalizeLongitude(longitude), 6);
     }
 
-    /// <summary>Убрать GPS-данные (в файл попадёт после записи).</summary>
-    public void ClearGps()
-    {
-        Latitude = null;
-        Longitude = null;
-        Altitude = null;
-        Direction = null;
-        GpsTimeUtc = null;
-        ProcessingMethod = null;
-        MapDatum = null;
-    }
-
     /// <summary>Откатить правки к значениям из файла.</summary>
     public void Revert() => ApplyGeo(Original);
 
-    /// <summary>Выставить текущие значения (не трогает Original) — используется при загрузке состояния.</summary>
+    /// <summary>Выставить текущие значения (Original не меняется) — нужно при загрузке состояния.</summary>
     public void ApplyGeo(GeoData data)
     {
         Latitude = data.Latitude;
@@ -110,10 +89,9 @@ public sealed class PhotoItem : ObservableObject
         Direction = data.Direction;
         GpsTimeUtc = data.GpsTimeUtc;
         ProcessingMethod = data.ProcessingMethod;
-        MapDatum = data.MapDatum;
     }
 
-    /// <summary>Вызывается после успешной записи в сам файл: текущие значения становятся «исходными».</summary>
+    /// <summary>Вызывается после записи в файл: текущие значения становятся «исходными».</summary>
     public void AcceptSaved()
     {
         Original = ToGeoData();
@@ -127,9 +105,7 @@ public sealed class PhotoItem : ObservableObject
         Altitude = _altitude,
         Direction = _direction,
         GpsTimeUtc = _gpsTimeUtc,
-        ProcessingMethod = _processingMethod,
-        MapDatum = _mapDatum,
-        DateTaken = Original.DateTaken
+        ProcessingMethod = _processingMethod
     };
 
     private void NotifyDerived()

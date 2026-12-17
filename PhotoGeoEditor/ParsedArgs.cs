@@ -8,7 +8,7 @@ internal sealed class ParsedArgs
     // Эти опции — флаги, значения у них не бывает.
     private static readonly HashSet<string> Flags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "recursive", "overwrite", "help"
+        "help"
     };
 
     private readonly Dictionary<string, string?> _options = new(StringComparer.OrdinalIgnoreCase);

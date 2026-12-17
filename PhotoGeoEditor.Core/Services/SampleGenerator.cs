@@ -9,7 +9,7 @@ namespace PhotoGeoEditor.Core;
 /// </summary>
 public static class SampleGenerator
 {
-    public static IReadOnlyList<string> Generate(string folder, int count, IGeoMetadataService metadata, int seed = 42)
+    public static List<string> Generate(string folder, int count, IGeoMetadataService metadata, int seed = 42)
     {
         Directory.CreateDirectory(folder);
         var random = new Random(seed);
@@ -19,42 +19,32 @@ public static class SampleGenerator
         {
             var path = Path.Combine(folder, $"photo_{i:00}.jpg");
 
-            using (var image = new Image<Rgba32>(320, 240, FromHue(360.0 * (i - 1) / count)))
+            var color = Rgba32.ParseHex(Palette[(i - 1) % Palette.Length]);
+            using (var image = new Image<Rgba32>(320, 240, color))
                 image.SaveAsJpeg(path);
 
             var withoutGps = count >= 3 && i == count;
-            var geo = new GeoData
-            {
-                DateTaken = DateTime.Today.AddHours(10).AddMinutes(i * 7),
-                Latitude = withoutGps ? null : Math.Round(55.7539 + (random.NextDouble() - 0.5) * 0.06, 6),
-                Longitude = withoutGps ? null : Math.Round(37.6208 + (random.NextDouble() - 0.5) * 0.10, 6),
-                Altitude = withoutGps ? null : Math.Round(130 + random.NextDouble() * 40, 1),
-                Direction = withoutGps ? null : Math.Round(random.NextDouble() * 360, 1),
-                GpsTimeUtc = withoutGps ? null : DateTime.SpecifyKind(DateTime.Today.AddHours(7).AddMinutes(i * 7), DateTimeKind.Utc),
-                ProcessingMethod = withoutGps ? null : "GPS",
-                MapDatum = withoutGps ? null : "WGS-84"
-            };
+            var geo = withoutGps
+                ? new GeoData()
+                : new GeoData
+                {
+                    Latitude = Math.Round(55.7539 + (random.NextDouble() - 0.5) * 0.06, 6),
+                    Longitude = Math.Round(37.6208 + (random.NextDouble() - 0.5) * 0.10, 6),
+                    Altitude = Math.Round(130 + random.NextDouble() * 40, 1),
+                    Direction = Math.Round(random.NextDouble() * 360, 1),
+                    GpsTimeUtc = DateTime.SpecifyKind(DateTime.Today.AddHours(7).AddMinutes(i * 7), DateTimeKind.Utc),
+                    ProcessingMethod = "GPS"
+                };
 
-            metadata.Write(path, path, geo);
+            metadata.Write(path, geo);
             paths.Add(path);
         }
 
         return paths;
     }
 
-    private static Rgba32 FromHue(double hue)
+    private static readonly string[] Palette =
     {
-        const double c = 0.7, m = 0.25;
-        var x = c * (1 - Math.Abs(hue / 60 % 2 - 1));
-        (double r, double g, double b) = (int)(hue / 60) switch
-        {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x)
-        };
-        return new Rgba32((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
-    }
+        "E57373", "64B5F6", "81C784", "FFD54F", "BA68C8", "4DB6AC", "FF8A65", "A1887F"
+    };
 }

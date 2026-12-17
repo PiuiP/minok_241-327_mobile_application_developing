@@ -9,10 +9,11 @@ using PhotoGeoEditor.Core;
 namespace PhotoGeoEditor.WinForms;
 
 /// <summary>
-/// Главное окно. Слева — список фото, по центру — карта (Leaflet внутри WebView2), справа — редактор EXIF.
+/// Главное окно (логика). Разметка элементов создана в конструкторе форм Visual Studio — см. MainForm.Designer.cs.
+/// Слева — список фото, по центру — карта (Leaflet внутри WebView2), справа — редактор EXIF.
 /// Вся логика (чтение/запись EXIF, состояние, настройки) — в PhotoGeoEditor.Core, здесь только интерфейс.
 /// </summary>
-public sealed class MainForm : Form
+public partial class MainForm : Form
 {
     private const string MapHost = "photogeo.local";
     private const string ProjectFilter = "Проект PhotoGeoEditor (*.pgeo.json)|*.pgeo.json|Все JSON (*.json)|*.json";
@@ -27,35 +28,6 @@ public sealed class MainForm : Form
     private readonly PhotoLibrary _library;
     private readonly ProjectStateService _stateService = new();
 
-    // ---- элементы интерфейса ----
-    private readonly MenuStrip _menu = new();
-    private readonly StatusStrip _status = new();
-    private readonly ToolStripStatusLabel _statusCounts = new();
-    private readonly ToolStripStatusLabel _statusMessage = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly ListView _list = new();
-    private readonly WebView2 _web = new();
-    private readonly ToolTip _tip = new(); // полем, иначе сборщик мусора убьёт подсказки
-
-    private readonly Label _lblFile = new();
-    private readonly TextBox _tbLat = new();
-    private readonly TextBox _tbLon = new();
-    private readonly TextBox _tbAlt = new();
-    private readonly TextBox _tbDir = new();
-    private readonly TextBox _tbTime = new();
-    private readonly TextBox _tbMethod = new();
-    private readonly TextBox _tbDatum = new();
-    private readonly TextBox _tbTaken = new() { ReadOnly = true };
-    private readonly Button _btnApply = new() { Text = "Применить" };
-    private readonly Button _btnRevert = new() { Text = "Вернуть исходное" };
-    private readonly Button _btnClear = new() { Text = "Убрать GPS" };
-    private readonly Button _btnCenter = new() { Text = "В центр карты" };
-
-    private ToolStripMenuItem _miDark = null!;
-    private ToolStripMenuItem _miDirection = null!;
-    private ToolStripMenuItem _miSubfolders = null!;
-    private ToolStripMenuItem _miCopies = null!;
-    private ToolStripMenuItem _miOverwrite = null!;
-
     // ---- состояние окна ----
     private readonly Dictionary<Guid, ListViewItem> _rows = new();
     private readonly Dictionary<Guid, string?> _thumbs = new();
@@ -65,264 +37,88 @@ public sealed class MainForm : Form
     private MapView? _pendingView;
     private string? _projectPath;
 
+    private readonly string[] _args;
+    private bool _initializing = true;
+
+    public MainForm() : this(Array.Empty<string>())
+    {
+    }
+
     public MainForm(string[] args)
     {
+        _args = args;
+        InitializeComponent();
+
         _settings = _settingsService.Load();
         _library = new PhotoLibrary(_metadata);
 
-        Text = "PhotoGeoEditor — геопозиция фотографий на карте";
-        ClientSize = new Size(1340, 800);
-        MinimumSize = new Size(1000, 600);
-        StartPosition = FormStartPosition.CenterScreen;
+        // Начальные значения переключателей берём из сохранённых настроек
+        miDark.Checked = _settings.Theme == AppTheme.Dark;
+        miDirection.Checked = _settings.ShowDirectionArrows;
+        _initializing = false;
 
-        BuildMenu();
-        BuildLayout();
-
+        lblFile.Font = new Font(Font, FontStyle.Bold);
         _library.Photos.CollectionChanged += OnPhotosChanged;
         FormClosing += OnFormClosing;
-
-        Load += async (_, _) =>
-        {
-            try
-            {
-                ApplyTheme();
-                await InitMapAsync();
-                await HandleArgsAsync(args);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        };
-    }
-
-    // =================================================================== построение интерфейса
-
-    private static ToolStripMenuItem Item(string text, Keys shortcut, Action action)
-    {
-        var item = new ToolStripMenuItem(text);
-        if (shortcut != Keys.None) item.ShortcutKeys = shortcut;
-        item.Click += (_, _) => action();
-        return item;
-    }
-
-    private void BuildMenu()
-    {
-        var file = new ToolStripMenuItem("&Файл");
-        file.DropDownItems.AddRange(new ToolStripItem[]
-        {
-            Item("Открыть папку с фото…", Keys.Control | Keys.O, () => _ = OpenFolderAsync()),
-            Item("Добавить файлы…", Keys.Control | Keys.Shift | Keys.O, () => _ = AddFilesAsync()),
-            new ToolStripSeparator(),
-            Item("Сохранить состояние (проект)…", Keys.Control | Keys.S, () => SaveProject()),
-            Item("Загрузить состояние (проект)…", Keys.Control | Keys.L, () => LoadProject(null)),
-            new ToolStripSeparator(),
-            Item("Записать изменения в EXIF", Keys.Control | Keys.E, WriteExif),
-            Item("Экспорт в GeoJSON / CSV…", Keys.Control | Keys.Shift | Keys.E, ExportPhotos),
-            new ToolStripSeparator(),
-            Item("Выход", Keys.None, Close)
-        });
-
-        var edit = new ToolStripMenuItem("&Правка");
-        edit.DropDownItems.AddRange(new ToolStripItem[]
-        {
-            Item("Вернуть исходные координаты", Keys.Control | Keys.R, RevertCurrent),
-            Item("Убрать GPS у выбранного фото", Keys.None, ClearCurrentGps),
-            Item("Убрать выбранное фото из списка", Keys.None, RemoveSelected),
-            new ToolStripSeparator(),
-            Item("Показать все фото на карте", Keys.Control | Keys.D0, () => PostToMap(new { type = "fit" }))
-        });
-
-        _miDark = new ToolStripMenuItem("Тёмная тема")
-        {
-            CheckOnClick = true,
-            ShortcutKeys = Keys.Control | Keys.T,
-            Checked = _settings.Theme == AppTheme.Dark
-        };
-        _miDark.CheckedChanged += (_, _) =>
-        {
-            _settings.Theme = _miDark.Checked ? AppTheme.Dark : AppTheme.Light;
-            ApplyTheme();
-            SaveSettings();
-        };
-
-        _miDirection = new ToolStripMenuItem("Показывать направление съёмки (стрелки)")
-        {
-            CheckOnClick = true,
-            Checked = _settings.ShowDirectionArrows
-        };
-        _miDirection.CheckedChanged += (_, _) =>
-        {
-            _settings.ShowDirectionArrows = _miDirection.Checked;
-            PostToMap(new { type = "showDirection", value = _miDirection.Checked });
-            SaveSettings();
-        };
-
-        _miSubfolders = new ToolStripMenuItem("Искать фото во вложенных папках")
-        {
-            CheckOnClick = true,
-            Checked = _settings.IncludeSubfolders
-        };
-        _miSubfolders.CheckedChanged += (_, _) =>
-        {
-            _settings.IncludeSubfolders = _miSubfolders.Checked;
-            SaveSettings();
-        };
-
-        _miCopies = new ToolStripMenuItem("Режим записи: копии в подпапку geo_edited")
-        {
-            Checked = _settings.WriteMode == WriteMode.SaveCopies
-        };
-        _miOverwrite = new ToolStripMenuItem("Режим записи: перезаписывать оригиналы")
-        {
-            Checked = _settings.WriteMode == WriteMode.Overwrite
-        };
-        _miCopies.Click += (_, _) => SetWriteMode(WriteMode.SaveCopies);
-        _miOverwrite.Click += (_, _) => SetWriteMode(WriteMode.Overwrite);
-
-        var settings = new ToolStripMenuItem("&Настройки");
-        settings.DropDownItems.AddRange(new ToolStripItem[]
-        {
-            _miDark, _miDirection, _miSubfolders, new ToolStripSeparator(), _miCopies, _miOverwrite
-        });
-
-        var help = new ToolStripMenuItem("&Справка");
-        help.DropDownItems.AddRange(new ToolStripItem[]
-        {
-            Item("Справка по управлению", Keys.F1, ShowHelp),
-            Item("О программе", Keys.None, ShowAbout)
-        });
-
-        _menu.Items.AddRange(new ToolStripItem[] { file, edit, settings, help });
-    }
-
-    private void BuildLayout()
-    {
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 340));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 310));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        _list.Dock = DockStyle.Fill;
-        _list.View = View.Details;
-        _list.FullRowSelect = true;
-        _list.HideSelection = false;
-        _list.MultiSelect = false;
-        _list.GridLines = true;
-        _list.Columns.Add("Файл", 115);
-        _list.Columns.Add("Широта", 72);
-        _list.Columns.Add("Долгота", 72);
-        _list.Columns.Add("Азим.", 48);
-        _list.Columns.Add("*", 22);
-        _list.SelectedIndexChanged += (_, _) => OnSelectionChanged();
-        _list.DoubleClick += (_, _) =>
-        {
-            if (_current is { HasPosition: true } p) PostToMap(new { type = "focus", id = p.Id });
-        };
-        _list.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.Delete) RemoveSelected();
-        };
-
-        _web.Dock = DockStyle.Fill;
-
-        table.Controls.Add(_list, 0, 0);
-        table.Controls.Add(_web, 1, 0);
-        table.Controls.Add(BuildEditorPanel(), 2, 0);
-
-        _status.Items.Add(_statusCounts);
-        _status.Items.Add(_statusMessage);
-
-        // Порядок добавления важен для Dock: сначала Fill, потом нижняя и верхняя панели.
-        Controls.Add(table);
-        Controls.Add(_status);
-        Controls.Add(_menu);
-        MainMenuStrip = _menu;
-
-        AcceptButton = _btnApply; // Enter в полях = «Применить»
-        _btnApply.Click += (_, _) => ApplyEditor();
-        _btnRevert.Click += (_, _) => RevertCurrent();
-        _btnClear.Click += (_, _) => ClearCurrentGps();
-        _btnCenter.Click += (_, _) => PlaceAtMapCenter();
 
         FillEditor(null);
         UpdateStatus();
     }
 
-    private Control BuildEditorPanel()
+    // =================================================================== обработчики элементов (создаются в конструкторе форм)
+
+    private async void MainForm_Load(object? sender, EventArgs e)
     {
-        var panel = new TableLayoutPanel
+        try
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            Padding = new Padding(8),
-            AutoScroll = true
-        };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        var row = 0;
-
-        void AddRow(string label, Control field)
-        {
-            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            panel.Controls.Add(new Label
-            {
-                Text = label,
-                AutoSize = true,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 7, 0, 7)
-            }, 0, row);
-            field.Dock = DockStyle.Fill;
-            panel.Controls.Add(field, 1, row);
-            row++;
+            ApplyTheme();
+            await InitMapAsync();
+            await HandleArgsAsync(_args);
         }
-
-        _lblFile.AutoSize = false;
-        _lblFile.AutoEllipsis = true;
-        _lblFile.Height = 24;
-        _lblFile.Font = new Font(Font, FontStyle.Bold);
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(_lblFile, 0, row);
-        panel.SetColumnSpan(_lblFile, 2);
-        _lblFile.Dock = DockStyle.Fill;
-        row++;
-
-        AddRow("Широта", _tbLat);
-        AddRow("Долгота", _tbLon);
-        AddRow("Высота, м", _tbAlt);
-        AddRow("Направление, °", _tbDir);
-        AddRow("Время GPS (UTC)", _tbTime);
-        AddRow("Способ", _tbMethod);
-        AddRow("Система коорд.", _tbDatum);
-        AddRow("Дата съёмки", _tbTaken);
-
-        var buttons = new FlowLayoutPanel
+        catch (Exception ex)
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
-            WrapContents = false,
-            Margin = new Padding(0, 10, 0, 0)
-        };
-        foreach (var b in new[] { _btnApply, _btnRevert, _btnClear, _btnCenter })
-        {
-            b.Width = 270;
-            b.Height = 30;
-            buttons.Controls.Add(b);
+            MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(buttons, 0, row);
-        panel.SetColumnSpan(buttons, 2);
+    }
 
-        _tip.SetToolTip(_tbLat, "Градусы, например 55.753900 (минус — южное полушарие)");
-        _tip.SetToolTip(_tbLon, "Градусы, например 37.620800 (минус — западное полушарие)");
-        _tip.SetToolTip(_tbDir, "Азимут камеры 0..360, по часовой стрелке от севера");
-        _tip.SetToolTip(_tbTime, "Формат: 2026-11-18 09:30:00 (UTC)");
-        _tip.SetToolTip(_tbMethod, "GPS, WLAN, MANUAL ...");
+    private void miOpenFolder_Click(object? sender, EventArgs e) => _ = OpenFolderAsync();
+    private void miAddFiles_Click(object? sender, EventArgs e) => _ = AddFilesAsync();
+    private void miSaveProject_Click(object? sender, EventArgs e) => SaveProject();
+    private void miLoadProject_Click(object? sender, EventArgs e) => LoadProject(null);
+    private void miWriteExif_Click(object? sender, EventArgs e) => WriteExif();
+    private void miExit_Click(object? sender, EventArgs e) => Close();
 
-        return panel;
+    private void miRevert_Click(object? sender, EventArgs e) => RevertCurrent();
+    private void miShowAll_Click(object? sender, EventArgs e) => PostToMap(new { type = "fit" });
+
+    private void miDark_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_initializing) return;
+        _settings.Theme = miDark.Checked ? AppTheme.Dark : AppTheme.Light;
+        ApplyTheme();
+        SaveSettings();
+    }
+
+    private void miDirection_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_initializing) return;
+        _settings.ShowDirectionArrows = miDirection.Checked;
+        PostToMap(new { type = "showDirection", value = miDirection.Checked });
+        SaveSettings();
+    }
+
+    private void miHelpTopic_Click(object? sender, EventArgs e) => ShowHelp();
+    private void miAbout_Click(object? sender, EventArgs e) => ShowAbout();
+
+    private void btnApply_Click(object? sender, EventArgs e) => ApplyEditor();
+    private void btnRevert_Click(object? sender, EventArgs e) => RevertCurrent();
+    private void btnCenter_Click(object? sender, EventArgs e) => PlaceAtMapCenter();
+
+    private void lvPhotos_SelectedIndexChanged(object? sender, EventArgs e) => OnSelectionChanged();
+
+    private void lvPhotos_DoubleClick(object? sender, EventArgs e)
+    {
+        if (_current is { HasPosition: true } p) PostToMap(new { type = "focus", id = p.Id });
     }
 
     // =================================================================== карта (WebView2)
@@ -334,9 +130,9 @@ public sealed class MainForm : Form
             // Папку данных браузера кладём во временную: рядом с exe писать не всегда можно.
             var env = await CoreWebView2Environment.CreateAsync(null,
                 Path.Combine(Path.GetTempPath(), "PhotoGeoEditor_WebView2"));
-            await _web.EnsureCoreWebView2Async(env);
+            await webView.EnsureCoreWebView2Async(env);
 
-            var core = _web.CoreWebView2;
+            var core = webView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;      // правая кнопка нужна нам
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -360,8 +156,8 @@ public sealed class MainForm : Form
 
     private void PostToMap(object message)
     {
-        if (!_mapReady || _web.CoreWebView2 is null) return;
-        _web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message));
+        if (!_mapReady || webView.CoreWebView2 is null) return;
+        webView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message));
     }
 
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -419,7 +215,6 @@ public sealed class MainForm : Form
         PostToMap(new
         {
             type = "init",
-            tileUrl = _settings.TileUrl,
             dark = _settings.Theme == AppTheme.Dark,
             showDirection = _settings.ShowDirectionArrows
         });
@@ -444,8 +239,7 @@ public sealed class MainForm : Form
         if (_thumbs.TryGetValue(p.Id, out var cached)) return cached;
 
         var path = p.FilePath;
-        var size = _settings.ThumbnailSize;
-        var uri = await Task.Run(() => ThumbnailService.GetDataUri(path, size)); // в фоне, чтобы окно не зависало
+        var uri = await Task.Run(() => ThumbnailService.GetDataUri(path)); // в фоне, чтобы окно не зависало
         _thumbs[p.Id] = uri;
         return uri;
     }
@@ -480,7 +274,7 @@ public sealed class MainForm : Form
         else if (key.Length == 1 && ctrl) keys = (Keys)char.ToUpperInvariant(key[0]) | Keys.Control | (shift ? Keys.Shift : Keys.None);
         else return;
 
-        FindShortcut(_menu.Items, keys)?.PerformClick();
+        FindShortcut(menuStrip.Items, keys)?.PerformClick();
     }
 
     private static ToolStripMenuItem? FindShortcut(ToolStripItemCollection items, Keys keys)
@@ -509,19 +303,11 @@ public sealed class MainForm : Form
                 }
                 break;
 
-            case NotifyCollectionChangedAction.Remove:
-                foreach (PhotoItem p in e.OldItems!)
-                {
-                    RemoveRow(p);
-                    PostToMap(new { type = "remove", id = p.Id });
-                }
-                break;
-
             case NotifyCollectionChangedAction.Reset:
                 foreach (var row in _rows.Values) (row.Tag as PhotoItem)!.PropertyChanged -= OnPhotoChanged;
                 _rows.Clear();
                 _thumbs.Clear();
-                _list.Items.Clear();
+                lvPhotos.Items.Clear();
                 PostToMap(new { type = "clear" });
                 break;
         }
@@ -534,15 +320,8 @@ public sealed class MainForm : Form
         for (var i = 0; i < 4; i++) row.SubItems.Add("");
         _rows[p.Id] = row;
         UpdateRow(p);
-        _list.Items.Add(row);
+        lvPhotos.Items.Add(row);
         p.PropertyChanged += OnPhotoChanged;
-    }
-
-    private void RemoveRow(PhotoItem p)
-    {
-        p.PropertyChanged -= OnPhotoChanged;
-        if (_rows.Remove(p.Id, out var row)) _list.Items.Remove(row);
-        _thumbs.Remove(p.Id);
     }
 
     private void UpdateRow(PhotoItem p)
@@ -565,7 +344,7 @@ public sealed class MainForm : Form
 
     private void OnSelectionChanged()
     {
-        _current = _list.SelectedItems.Count > 0 ? _list.SelectedItems[0].Tag as PhotoItem : null;
+        _current = lvPhotos.SelectedItems.Count > 0 ? lvPhotos.SelectedItems[0].Tag as PhotoItem : null;
         FillEditor(_current);
         PostToMap(new { type = "select", id = _current?.Id });
     }
@@ -587,18 +366,16 @@ public sealed class MainForm : Form
 
     private void FillEditor(PhotoItem? p)
     {
-        _lblFile.Text = p?.FileName ?? "Фото не выбрано";
-        _tbLat.Text = Fmt(p?.Latitude, "F6");
-        _tbLon.Text = Fmt(p?.Longitude, "F6");
-        _tbAlt.Text = Fmt(p?.Altitude, "F1");
-        _tbDir.Text = Fmt(p?.Direction, "F1");
-        _tbTime.Text = FmtTime(p?.GpsTimeUtc);
-        _tbMethod.Text = p?.ProcessingMethod ?? "";
-        _tbDatum.Text = p?.MapDatum ?? "";
-        _tbTaken.Text = FmtTime(p?.DateTaken);
+        lblFile.Text = p?.FileName ?? "Фото не выбрано";
+        tbLatitude.Text = Fmt(p?.Latitude, "F6");
+        tbLongitude.Text = Fmt(p?.Longitude, "F6");
+        tbAltitude.Text = Fmt(p?.Altitude, "F1");
+        tbDirection.Text = Fmt(p?.Direction, "F1");
+        tbGpsTime.Text = FmtTime(p?.GpsTimeUtc);
+        tbMethod.Text = p?.ProcessingMethod ?? "";
 
         var enabled = p is not null;
-        foreach (var c in new Control[] { _tbLat, _tbLon, _tbAlt, _tbDir, _tbTime, _tbMethod, _tbDatum, _btnApply, _btnRevert, _btnClear, _btnCenter })
+        foreach (var c in new Control[] { tbLatitude, tbLongitude, tbAltitude, tbDirection, tbGpsTime, tbMethod, btnApply, btnRevert, btnCenter })
             c.Enabled = enabled;
     }
 
@@ -627,8 +404,8 @@ public sealed class MainForm : Form
         var p = _current;
         if (p is null) return;
 
-        if (!TryField(_tbLat.Text, "Широта", out var lat) || !TryField(_tbLon.Text, "Долгота", out var lon) ||
-            !TryField(_tbAlt.Text, "Высота", out var alt) || !TryField(_tbDir.Text, "Направление", out var dir))
+        if (!TryField(tbLatitude.Text, "Широта", out var lat) || !TryField(tbLongitude.Text, "Долгота", out var lon) ||
+            !TryField(tbAltitude.Text, "Высота", out var alt) || !TryField(tbDirection.Text, "Направление", out var dir))
             return;
 
         if (lat.HasValue != lon.HasValue)
@@ -648,7 +425,7 @@ public sealed class MainForm : Form
         }
 
         DateTime? time = null;
-        var timeText = _tbTime.Text.Trim();
+        var timeText = tbGpsTime.Text.Trim();
         if (timeText.Length > 0)
         {
             if (!DateTime.TryParse(timeText, Inv, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
@@ -659,27 +436,23 @@ public sealed class MainForm : Form
             time = t;
         }
 
-        if (!SameText(p.Latitude, "F6", _tbLat.Text) || !SameText(p.Longitude, "F6", _tbLon.Text))
+        if (!SameText(p.Latitude, "F6", tbLatitude.Text) || !SameText(p.Longitude, "F6", tbLongitude.Text))
         {
             p.Latitude = lat;
             p.Longitude = lon;
         }
-        if (!SameText(p.Altitude, "F1", _tbAlt.Text)) p.Altitude = alt;
-        if (!SameText(p.Direction, "F1", _tbDir.Text)) p.Direction = dir.HasValue ? GeoMath.NormalizeDirection(dir.Value) : null;
+        if (!SameText(p.Altitude, "F1", tbAltitude.Text)) p.Altitude = alt;
+        if (!SameText(p.Direction, "F1", tbDirection.Text)) p.Direction = dir.HasValue ? GeoMath.NormalizeDirection(dir.Value) : null;
         if (FmtTime(p.GpsTimeUtc) != timeText) p.GpsTimeUtc = time;
 
-        var method = NullIfBlank(_tbMethod.Text);
+        var method = NullIfBlank(tbMethod.Text);
         if (method != p.ProcessingMethod) p.ProcessingMethod = method;
-        var datum = NullIfBlank(_tbDatum.Text);
-        if (datum != p.MapDatum) p.MapDatum = datum;
 
         FillEditor(p);
         PostToMap(new { type = "select", id = p.Id });
     }
 
     private void RevertCurrent() => _current?.Revert();
-
-    private void ClearCurrentGps() => _current?.ClearGps();
 
     private void PlaceAtMapCenter()
     {
@@ -688,21 +461,16 @@ public sealed class MainForm : Form
         PostToMap(new { type = "select", id = _current.Id });
     }
 
-    private void RemoveSelected()
-    {
-        if (_current is { } p) _library.Remove(p);
-    }
-
-    // =================================================================== файлы, проект, экспорт
+    // =================================================================== файлы, проект
 
     private async Task HandleArgsAsync(string[] args)
     {
         foreach (var arg in args)
         {
-            if (arg.Equals("--dark", StringComparison.OrdinalIgnoreCase)) _miDark.Checked = true;
+            if (arg.Equals("--dark", StringComparison.OrdinalIgnoreCase)) miDark.Checked = true;
             else if (arg is "--help" or "-h" or "/?") ShowHelp();
             else if (Directory.Exists(arg))
-                await LoadPathsAsync(PhotoLibrary.EnumerateImages(arg, _settings.IncludeSubfolders));
+                await LoadPathsAsync(PhotoLibrary.EnumerateImages(arg));
             else if (File.Exists(arg) && arg.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 LoadProject(arg);
             else if (File.Exists(arg))
@@ -721,7 +489,7 @@ public sealed class MainForm : Form
 
         _settings.LastFolder = dialog.SelectedPath;
         SaveSettings();
-        await LoadPathsAsync(PhotoLibrary.EnumerateImages(dialog.SelectedPath, _settings.IncludeSubfolders));
+        await LoadPathsAsync(PhotoLibrary.EnumerateImages(dialog.SelectedPath));
     }
 
     private async Task AddFilesAsync()
@@ -788,7 +556,7 @@ public sealed class MainForm : Form
 
         try
         {
-            var state = _stateService.Capture(_library, _lastView, _current?.FilePath);
+            var state = _stateService.Capture(_library, _lastView);
             _stateService.Save(dialog.FileName, state);
             _projectPath = dialog.FileName;
             Text = $"PhotoGeoEditor — {Path.GetFileName(_projectPath)}";
@@ -831,12 +599,6 @@ public sealed class MainForm : Form
                 }
             }
 
-            if (state.SelectedPath is { } selected)
-            {
-                var item = _library.Photos.FirstOrDefault(p => string.Equals(p.FilePath, selected, StringComparison.OrdinalIgnoreCase));
-                if (item is not null) SelectById(item.Id);
-            }
-
             SetStatus($"Состояние загружено: {_library.Photos.Count} фото.");
             if (problems.Count > 0)
                 Warn("Часть файлов не удалось открыть:\n" + string.Join("\n", problems.Take(15)));
@@ -860,19 +622,17 @@ public sealed class MainForm : Form
             return;
         }
 
-        if (_settings.WriteMode == WriteMode.Overwrite &&
-            MessageBox.Show(this, $"Будут перезаписаны файлы оригиналов: {changed} шт. Продолжить?",
+        if (MessageBox.Show(this,
+                $"Изменения будут записаны прямо в файлы ({changed} шт.). JPEG при этом пересохраняется. Продолжить?",
                 "Подтверждение", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
-        SaveResult result;
         Cursor = Cursors.WaitCursor;
-        try { result = _library.WriteChanges(_settings.WriteMode); }
+        (int Saved, List<string> Errors) result;
+        try { result = _library.SaveChanges(); }
         finally { Cursor = Cursors.Default; }
 
         var message = $"Записано файлов: {result.Saved}.";
-        if (_settings.WriteMode == WriteMode.SaveCopies)
-            message += $"\nКопии лежат в подпапке «{PhotoLibrary.OutputFolderName}» рядом с оригиналами.";
         if (result.Errors.Count > 0)
             message += "\n\nОшибки:\n" + string.Join("\n", result.Errors.Take(15));
 
@@ -881,38 +641,7 @@ public sealed class MainForm : Form
         UpdateStatus();
     }
 
-    private void ExportPhotos()
-    {
-        using var dialog = new SaveFileDialog
-        {
-            Filter = "GeoJSON (*.geojson)|*.geojson|CSV (*.csv)|*.csv",
-            FileName = "photos"
-        };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-
-        try
-        {
-            var exporter = Exporters.All[dialog.FilterIndex - 1];
-            var path = Path.ChangeExtension(dialog.FileName, exporter.Extension);
-            exporter.Export(_library.Photos, path);
-            SetStatus($"Экспортировано: {path}");
-        }
-        catch (Exception ex)
-        {
-            Warn("Не удалось экспортировать: " + ex.Message);
-        }
-    }
-
     // =================================================================== настройки, тема, справка
-
-    private void SetWriteMode(WriteMode mode)
-    {
-        _settings.WriteMode = mode;
-        _miCopies.Checked = mode == WriteMode.SaveCopies;
-        _miOverwrite.Checked = mode == WriteMode.Overwrite;
-        SaveSettings();
-        UpdateStatus();
-    }
 
     private void SaveSettings()
     {
@@ -959,31 +688,7 @@ public sealed class MainForm : Form
 
     private void ShowHelp()
     {
-        using var form = new Form
-        {
-            Text = "Справка — PhotoGeoEditor",
-            Width = 840,
-            Height = 740,
-            StartPosition = FormStartPosition.CenterParent,
-            ShowInTaskbar = false,
-            KeyPreview = true
-        };
-        var box = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Dock = DockStyle.Fill,
-            Font = new Font("Consolas", 10f),
-            BorderStyle = BorderStyle.None,
-            Text = HelpText.Full.Replace("\r\n", "\n").Replace("\n", Environment.NewLine)
-        };
-        form.Controls.Add(box);
-        form.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode is Keys.Escape or Keys.F1) form.Close();
-        };
-        form.Shown += (_, _) => box.Select(0, 0);
+        using var form = new HelpForm();
         form.ShowDialog(this);
     }
 
@@ -996,15 +701,14 @@ public sealed class MainForm : Form
 
     // =================================================================== служебное
 
-    private void SetStatus(string message) => _statusMessage.Text = message;
+    private void SetStatus(string message) => lblMessage.Text = message;
 
     private void UpdateStatus()
     {
         var all = _library.Photos.Count;
         var withGps = _library.Photos.Count(p => p.HasPosition);
         var modified = _library.Photos.Count(p => p.IsModified);
-        var mode = _settings.WriteMode == WriteMode.SaveCopies ? "копии" : "перезапись";
-        _statusCounts.Text = $"Фото: {all} | с координатами: {withGps} | изменено: {modified} | запись: {mode}";
+        lblCounts.Text = $"Фото: {all} | с координатами: {withGps} | изменено: {modified}";
     }
 
     private void Warn(string message)
@@ -1012,18 +716,12 @@ public sealed class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (_library.Photos.Any(p => p.IsModified))
+        if (_library.Photos.Any(p => p.IsModified) &&
+            MessageBox.Show(this, "Есть незаписанные изменения. Закрыть без записи?",
+                "Выход", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
         {
-            var answer = MessageBox.Show(this,
-                "Есть изменения, не записанные в файлы. Сохранить состояние приложения в файл проекта, " +
-                "чтобы продолжить позже?",
-                "Выход", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-
-            if (answer == DialogResult.Cancel || (answer == DialogResult.Yes && !SaveProject()))
-            {
-                e.Cancel = true;
-                return;
-            }
+            e.Cancel = true;
+            return;
         }
         SaveSettings();
     }

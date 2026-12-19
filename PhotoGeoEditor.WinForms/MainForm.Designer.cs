@@ -315,7 +315,6 @@ namespace PhotoGeoEditor.WinForms
             this.lvPhotos.View = System.Windows.Forms.View.Details;
             this.lvPhotos.SelectedIndexChanged += new System.EventHandler(this.lvPhotos_SelectedIndexChanged);
             this.lvPhotos.DoubleClick += new System.EventHandler(this.lvPhotos_DoubleClick);
-            this.lvPhotos.KeyDown += new System.Windows.Forms.KeyEventHandler(this.lvPhotos_KeyDown);
             // 
             // colFile
             // 

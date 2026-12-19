@@ -99,8 +99,11 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
         {
             using (var image = Image.Load(fullPath))
             {
-                image.Metadata.ExifProfile ??= new ExifProfile();
-                var exif = image.Metadata.ExifProfile!;
+                // Если EXIF в файле уже есть — правим его на месте. Если нет — создаём новый профиль:
+                // присвоить ImageSharp пустой профиль нельзя (ArgumentException), поэтому его
+                // подключаем к изображению только после того, как в нём появились значения.
+                var existing = image.Metadata.ExifProfile;
+                var exif = existing ?? new ExifProfile();
 
                 foreach (var tag in GpsTags) exif.RemoveValue(tag);
 
@@ -137,6 +140,9 @@ public sealed class ExifGeoMetadataService : IGeoMetadataService
                     if (!string.IsNullOrWhiteSpace(data.ProcessingMethod))
                         exif.SetValue(ExifTag.GPSProcessingMethod, new EncodedString(data.ProcessingMethod));
                 }
+
+                if (existing is null && exif.Values.Count > 0)
+                    image.Metadata.ExifProfile = exif;
 
                 image.Save(temp);
             }

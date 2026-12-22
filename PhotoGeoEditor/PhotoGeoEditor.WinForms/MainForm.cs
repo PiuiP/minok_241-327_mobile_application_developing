@@ -143,6 +143,13 @@ public partial class MainForm : Form
                 CoreWebView2HostResourceAccessKind.Allow);
 
             core.WebMessageReceived += OnWebMessage;
+
+            // Карта не должна открывать посторонние сайты внутри окна: любые ссылки блокируем
+            core.NavigationStarting += (_, args) =>
+            {
+                if (!args.Uri.StartsWith($"https://{MapHost}/", StringComparison.OrdinalIgnoreCase)) args.Cancel = true;
+            };
+            core.NewWindowRequested += (_, args) => args.Handled = true;
             core.Navigate($"https://{MapHost}/map.html");
         }
         catch (Exception ex)

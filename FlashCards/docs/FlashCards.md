@@ -51,7 +51,7 @@ dotnet run --project FlashCards.CLI -- list demo_data.json
 dotnet run --project FlashCards.App -- --file demo_data.json
 ```
 
-## Что показать на демонстрации
+## Пример проверки возможностей приложения
 
 1. `demo` → `list` → `show` в консоли.
 2. Запустить GUI с `--file demo_data.json`: колоды слева, карточки справа.

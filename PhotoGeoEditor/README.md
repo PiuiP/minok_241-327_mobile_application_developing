@@ -61,7 +61,7 @@ dotnet run --project PhotoGeoEditor -- help
 
 ## Документация
 
-* [Пояснительная записка (docx)](docs/Пояснительная_записка_PhotoGeoEditor.docx)
+* [Пояснительная записка (docx)](docs/Пояснительная_записка_PhotoGeoEditor%20%281%29.docx)
 * [Описание проекта](docs/PhotoGeoEditor.md)
 * [Демонстрация в Jupyter](demo.ipynb)
 

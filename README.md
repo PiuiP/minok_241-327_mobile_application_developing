@@ -21,7 +21,7 @@
 
 ## Документация
 
-- Пояснительная записка к курсовому проекту: [PhotoGeoEditor/docs/Пояснительная_записка_PhotoGeoEditor.docx](PhotoGeoEditor/docs/Пояснительная_записка_PhotoGeoEditor.docx)
+- Пояснительная записка к курсовому проекту: [PhotoGeoEditor/docs/Пояснительная\_записка\_PhotoGeoEditor (1).docx](PhotoGeoEditor/docs/Пояснительная_записка_PhotoGeoEditor%20%281%29.docx)
 - Описание PhotoGeoEditor (структура, горячие клавиши): [PhotoGeoEditor/docs/PhotoGeoEditor.md](PhotoGeoEditor/docs/PhotoGeoEditor.md)
 - Описание FlashCards: [FlashCards/docs/FlashCards.md](FlashCards/docs/FlashCards.md)
 - Демонстрация в Jupyter: [PhotoGeoEditor/demo.ipynb](PhotoGeoEditor/demo.ipynb) и [FlashCards/FlashCards_demo.ipynb](FlashCards/FlashCards_demo.ipynb)
